@@ -9,53 +9,74 @@
 ### 1.1 基本对象：带归约纤维的张量算子
 
 一个基础张量算子（涵盖逐点 Elementwise、广播 Broadcast、置换 Permute、切片/填充 Pad/Concat、规约 Reduction 与缩并 Contraction）可统一表示为五元组：
-$$\mathcal{O} = \big(I,\ D_{\text{in}}^{(1..k)},\ D_{\text{out}},\ \{r_j: I \to D_{\text{in}}^{(j)}\}_{j=1}^k,\ \pi: I \twoheadrightarrow D_{\text{out}},\ (M, \oplus, e, f, \phi)\big)$$
+
+$$
+\mathcal{O} = \Bigl(I,\ \lbrace D_{\mathrm{in}}^{(j)} \rbrace_{j=1}^k,\ D_{\mathrm{out}},\ \lbrace r_j: I \to D_{\mathrm{in}}^{(j)} \rbrace_{j=1}^k,\ \pi: I \twoheadrightarrow D_{\mathrm{out}},\ (M, \oplus, e, f, \phi)\Bigr)
+$$
+
 其中：
 - $I \subset \mathbb{Z}^n$ 为有界整点迭代空间（如 GEMM 的 $M \times N \times K$）；
-- $r_j: I \to D_{\text{in}}^{(j)}$ 为第 $j$ 个输入张量的读坐标映射（仿射映射、分段映射或间接索引）；
-- $\pi: I \twoheadrightarrow D_{\text{out}}$ 为向输出坐标空间的满射投影。对于任意输出坐标 $y \in D_{\text{out}}$，逆像集 $F(y) = \pi^{-1}(y) \subseteq I$ 称为点 $y$ 的**归约纤维（Reduction Fiber）**：
-  - 若 $|F(y)| = 1$（$\pi$ 为双射），算子为**纯映射算子（Pure Map / Data Movement）**；
-  - 若 $|F(y)| > 1$，算子在纤维 $F(y)$ 上通过交换幺半群 $(M, \oplus, e)$ 折叠局部贡献 $f(x_1(r_1(i)), \dots)$，最后经逐点后处理 $\phi: M \to T_{\text{out}}$ 产出最终值：
-    $$\text{Out}[y] = \phi\!\left(\bigoplus_{i \in \pi^{-1}(y)} f\big(\text{In}_1[r_1(i)], \dots, \text{In}_k[r_k(i)]\big)\right)$$
+- $r_j: I \to D_{\mathrm{in}}^{(j)}$ 为第 $j$ 个输入张量的读坐标映射（仿射映射、分段映射或间接索引）；
+- $\pi: I \twoheadrightarrow D_{\mathrm{out}}$ 为向输出坐标空间的满射投影。对于任意输出坐标 $y \in D_{\mathrm{out}}$，逆像集 $F(y) = \pi^{-1}(y) \subseteq I$ 称为点 $y$ 的**归约纤维（Reduction Fiber）**：
+  - 若 $\lvert F(y) \rvert = 1$（$\pi$ 为双射），算子为**纯映射算子（Pure Map / Data Movement）**；
+  - 若 $\lvert F(y) \rvert > 1$，算子在纤维 $F(y)$ 上通过交换幺半群 $(M, \oplus, e)$ 折叠局部贡献 $f\bigl(\mathrm{In}_1[r_1(i)], \dots, \mathrm{In}_k[r_k(i)]\bigr)$，最后经逐点后处理 $\phi: M \to T_{\mathrm{out}}$ 产出最终值：
 
-这个统一表达式直接揭示了**为什么含归约的边与不含归约的边在融合时有天壤之别**：只要 $|F(y)| > 1$ 且 $\phi$ 非恒等同态，在纤维 $\pi^{-1}(y)$ 全部折叠完毕前，$\text{Out}[y]$ 在代数上处于**未闭合（Open / Partial Accumulator）**状态！
+    $$
+    \mathrm{Out}[y] = \phi\left(\bigoplus_{i \in \pi^{-1}(y)} f\bigl(\mathrm{In}_1[r_1(i)], \dots, \mathrm{In}_k[r_k(i)]\bigr)\right)
+    $$
+
+这个统一表达式直接揭示了**为什么含归约的边与不含归约的边在融合时有天壤之别**：只要 $\lvert F(y) \rvert > 1$ 且 $\phi$ 非恒等同态，在纤维 $\pi^{-1}(y)$ 全部折叠完毕前，$\mathrm{Out}[y]$ 在代数上处于**未闭合（Open / Partial Accumulator）**状态！
 
 ---
 
 ### 1.2 支柱一：范畴论与代数视角 —— Hylomorphism 消去与余代数状态提升
 
-考虑算子复合 $C \circ P$，其中 $P$ 产出中间张量 $T \in \text{Tensor}(D_T)$，$C$ 读取 $T$。按代数结构深浅，融合严格分为三个等级：
+考虑算子复合 $C \circ P$，其中 $P$ 产出中间张量 $T \in \operatorname{Tensor}(D_T)$，$C$ 读取 $T$。按代数结构深浅，融合严格分为三个等级：
 
 #### 等级 A：逐点与无归约复合（Pointwise / Map Deforestation）
-当消费者 $C$ 沿单射读取刚闭合的纤维点（Epilogue：$|F_C| = 1, r_C = \text{id}$），或生产者 $P$ 无归约（Prologue：$|F_P(y)| = 1$）时，范畴论中的 **Fold-Build（Hylomorphism）消去律**直接生效：
-- **Prologue 消去（拉入读端）**：将 $\text{In}_C[r_C(i_C)] = \phi_P(f_P(\text{In}_P[r_P(\pi_P^{-1}(r_C(i_C)))]))$ 直接内联替换进 $f_C$，中间域 $D_T$ 完全消失（若 $r_C$ 非单射，则产生按重数 $|r_C^{-1}(y)|$ 的重复求值）。
-- **Epilogue 消去（推入写端）**：当 $F_P(y)$ 完成折叠闭合的瞬间，$\text{Out}_P[y]$ 尚在寄存器中，直接复合 $\phi_C \circ \phi_P$。
+当消费者 $C$ 沿单射读取刚闭合的纤维点（Epilogue：$\lvert F_C \rvert = 1,\ r_C = \mathrm{id}$），或生产者 $P$ 无归约（Prologue：$\lvert F_P(y) \rvert = 1$）时，范畴论中的 **Fold-Build（Hylomorphism）消去律**直接生效：
+- **Prologue 消去（拉入读端）**：将 $\mathrm{In}_C[r_C(i_C)] = \phi_P\bigl(f_P(\mathrm{In}_P[r_P(\pi_P^{-1}(r_C(i_C)))])\bigr)$ 直接内联替换进 $f_C$，中间域 $D_T$ 完全消失（若 $r_C$ 非单射，则产生按重数 $\lvert r_C^{-1}(y) \rvert$ 的重复求值）。
+- **Epilogue 消去（推入写端）**：当 $F_P(y)$ 完成折叠闭合的瞬间，$\mathrm{Out}_P[y]$ 尚在寄存器中，直接复合 $\phi_C \circ \phi_P$。
 
 #### 等级 B：半环分配律同态融合（Distributive Semiring Fusion）
-当 $(M, \oplus, \otimes)$ 构成半环（如 $(\mathbb{R}, +, \times)$）且 $\phi_P = \text{id}$ 时，即使 $P$ 的归约纤维尚未闭合，若 $C$ 对 $T$ 是线性缩并，分配律允许交换归约顺序：
-$$\sum_{k_2} \left(\sum_{k_1} A_{m, k_1} B_{k_1, k_2}\right) V_{k_2, d} = \sum_{k_1, k_2} A_{m, k_1} B_{k_1, k_2} V_{k_2, d} = \sum_{k_1} A_{m, k_1} \left(\sum_{k_2} B_{k_1, k_2} V_{k_2, d}\right)$$
+当 $(M, \oplus, \otimes)$ 构成半环（如 $(\mathbb{R}, +, \times)$）且 $\phi_P = \mathrm{id}$ 时，即使 $P$ 的归约纤维尚未闭合，若 $C$ 对 $T$ 是线性缩并，分配律允许交换归约顺序：
+
+$$
+\sum_{k_2} \left(\sum_{k_1} A_{m, k_1} B_{k_1, k_2}\right) V_{k_2, d}
+= \sum_{k_1, k_2} A_{m, k_1} B_{k_1, k_2} V_{k_2, d}
+= \sum_{k_1} A_{m, k_1} \left(\sum_{k_2} B_{k_1, k_2} V_{k_2, d}\right)
+$$
+
 这允许在不保存整个 $M \times K_2$ 中间矩阵的情况下，沿 $k_2$ 分块流式累加到输出寄存器 $\mathbf{o}_{m, d}$ 中（即无 Softmax 的线性 Attention 或双矩阵连乘 Cascaded GEMM）。
 
 #### 等级 C：跨越非线性全局归约屏障 —— 余代数状态提升（Coalgebraic State Lifting / Tupling）
-最具挑战性的情形是：**$C$ 依赖 $P$ 在整条纤维上的非线性全局函数**。典型代表是：
-1. **Attention**：$S = QK^T,\ m_i = \max_j S_{ij},\ l_i = \sum_j e^{S_{ij}-m_i},\ O_{id} = \sum_j \frac{e^{S_{ij}-m_i}}{l_i} V_{jd}$；
-2. **LayerNorm / RMSNorm + Linear**：先求整行均值 $\mu$ 与方差 $\sigma^2$（原始公式需两趟，Welford 提升为一趟），再归一化乘权重矩阵 $W$。
+最具挑战性的情形是：消费者 $C$ **依赖生产者 $P$ 在整条纤维上的非线性全局函数**。典型代表是：
+1. **Attention**：$S = Q K^\top$，$m_i = \max_j S_{ij}$，$l_i = \sum_j e^{S_{ij} - m_i}$，$O_{id} = \sum_j \frac{e^{S_{ij} - m_i}}{l_i} V_{jd}$；
+2. **LayerNorm / RMSNorm + Linear**：先求整行均值 $\mu$ 与方差 $\sigma^2$（原始公式需两趟，Welford 算法提升为一趟），再归一化乘权重矩阵 $W$。
 
 在原始表达式下，$O_{id}$ 的每一项都除以全局 $l_i$（且指数减去全局 $m_i$），似乎必须在 $j \in [0, N_k)$ 上跑满两趟完整归约才能开始乘 $V$。**任何只做几何循环分块（Tiling / Staging）的机制在此都会彻底卡死**。
 
-数学上的突破口是寻找一个**增广状态空间（Lifted State Space）** $(\Sigma, \boxplus, \Sigma_0)$ 与投影解码映射 $\text{finalize}: \Sigma \to T_{\text{out}}$，使得分块局部折叠结果之间可以通过**重标定同态（Rescaling Homomorphism）**结合！
-对 Softmax + MatMul，构造 $\Sigma = \mathbb{R} \times \mathbb{R}_{\ge 0} \times \mathbb{R}^d$，元素为 $(m, l, \mathbf{u})$（保持不变量 $\mathbf{o}_{\text{true}} = \mathbf{u} / l$）：
+数学上的突破口是寻找一个**增广状态空间（Lifted State Space）** $(\Sigma, \boxplus, \Sigma_0)$ 与投影解码映射 $\operatorname{finalize}: \Sigma \to T_{\mathrm{out}}$，使得分块局部折叠结果之间可以通过**重标定同态（Rescaling Homomorphism）**结合！
+对 Softmax + MatMul，构造 $\Sigma = \mathbb{R} \times \mathbb{R}_{\ge 0} \times \mathbb{R}^d$，元素为 $(m, l, \mathbf{u})$，保持不变量 $\mathbf{o}_{\mathrm{true}} = \mathbf{u} / l$：
 - 局部块映射（在子块 $J_b \subset [0, N_k)$ 上）：
-  $$\text{lift}(S_{i, J_b}, V_{J_b, :}) = \Big(m_b = \max_{j \in J_b} S_{ij},\ \ l_b = \sum_{j \in J_b} e^{S_{ij} - m_b},\ \ \mathbf{u}_b = \sum_{j \in J_b} e^{S_{ij} - m_b} V_{j, :}\Big)$$
+
+  $$
+  \operatorname{lift}(S_{i, J_b}, V_{J_b, :}) = \left(m_b = \max_{j \in J_b} S_{ij},\quad l_b = \sum_{j \in J_b} e^{S_{ij} - m_b},\quad \mathbf{u}_b = \sum_{j \in J_b} e^{S_{ij} - m_b} V_{j, :}\right)
+  $$
+
 - 结合律合并算子 $\boxplus: \Sigma \times \Sigma \to \Sigma$：
-  $$(m_1, l_1, \mathbf{u}_1) \boxplus (m_2, l_2, \mathbf{u}_2) = \big(m^*,\ \alpha_1 l_1 + \alpha_2 l_2,\ \alpha_1 \mathbf{u}_1 + \alpha_2 \mathbf{u}_2\big)$$
-  其中 $m^* = \max(m_1, m_2),\ \alpha_1 = e^{m_1 - m^*},\ \alpha_2 = e^{m_2 - m^*}$。
-- 终态投影：$\text{finalize}(m, l, \mathbf{u}) = \mathbf{u} / l$。
+
+  $$
+  (m_1, l_1, \mathbf{u}_1) \boxplus (m_2, l_2, \mathbf{u}_2) = \bigl(m^*,\ \alpha_1 l_1 + \alpha_2 l_2,\ \alpha_1 \mathbf{u}_1 + \alpha_2 \mathbf{u}_2\bigr)
+  $$
+
+  其中 $m^* = \max(m_1, m_2)$，$\alpha_1 = e^{m_1 - m^*}$，$\alpha_2 = e^{m_2 - m^*}$。
+- 终态投影：$\operatorname{finalize}(m, l, \mathbf{u}) = \mathbf{u} / l$。
 
 容易验证 $(\Sigma, \boxplus, (-\infty, 0, \mathbf{0}))$ 在实数域 $\mathbb{R}$ 上构成严格的**交换幺半群（Commutative Monoid）**！这不仅解释了单线程块沿 $K$ 轴的流式 FlashAttention（顺序折叠 $\boxplus$），还同时解释了 **FlashDecoding / Split-K Attention**（不同 CTA 并行计算不同 $K$-split 的 $(m_b, l_b, \mathbf{u}_b)$，最后通过同一个 $\boxplus$ 跨块规约合并）！
 
 > **第一性原理洞察（数值契约不可回避性）**：
-> 在 IEEE-754 浮点算术 $\mathbb{F}$ 中，$\text{fl}(\alpha_1 \cdot \mathbf{u}_1)$ 引入了原两趟算法中不存在的逐拍重标定乘法舍入（`lean-tam/AM/Tensor/Rewrite/Attention.lean` 在形式化证明 `AttnContract` 时明确指出：该等价性仅在 `ExactSoftmax` 实数公理下可证，在硬件 `Float` 下不等同于两趟结果）。因此，**编译器不可能在不声明数值松弛契约（Numeric Relaxation Contract）的情况下“静默合法地”自动完成此类融合**。
+> 在 IEEE-754 浮点算术 $\mathbb{F}$ 中，$\operatorname{fl}(\alpha_1 \cdot \mathbf{u}_1)$ 引入了原两趟算法中不存在的逐拍重标定乘法舍入（`lean-tam/AM/Tensor/Rewrite/Attention.lean` 在形式化证明 `AttnContract` 时明确指出：该等价性仅在 `ExactSoftmax` 实数公理下可证，在硬件 `Float` 下不等同于两趟结果）。因此，**编译器不可能在不声明数值松弛契约（Numeric Relaxation Contract）的情况下“静默合法地”自动完成此类融合**。
 
 ---
 
@@ -64,27 +85,35 @@ $$\sum_{k_2} \left(\sum_{k_1} A_{m, k_1} B_{k_1, k_2}\right) V_{k_2, d} = \sum_{
 一旦代数结构固定，算子图上的每条边 $(P \xrightarrow{T} C)$ 就进入几何切块与偏序调度阶段。
 
 #### 1. Pull 模式（Consumer-Driven Pullback，需求拉动）
-给定消费者 $C$ 的迭代分块序列 $\{B_C^{(t)}\}_{t=1}^K$（满足 $\bigcup_t B_C^{(t)} = I_C$）：
+给定消费者 $C$ 的迭代分块序列 $\lbrace B_C^{(t)} \rbrace_{t=1}^K$（满足 $\bigcup_{t=1}^K B_C^{(t)} = I_C$）：
 1. **精确数据足迹（Exact Footprint）**：$F^{(t)} = r_C(B_C^{(t)}) \subseteq D_T$。
-2. **包络近似（Bounding Box Approximation）**：为了映射到规则密集数组（避免稀疏哈希寻址），编译器通常选取超矩形包络 $\widehat{F}^{(t)} = [\text{blo}^{(t)}, \text{blo}^{(t)} + \text{bext}^{(t)}) \supseteq F^{(t)}$。
-   - **包络膨胀率（Box Dilation）**：$\eta_{\text{box}} = \frac{|\widehat{F}^{(t)}|}{|F^{(t)}|} \ge 1$（例如带空洞步幅访问或对角访问时 $\eta_{\text{box}} > 1$）。
+2. **包络近似（Bounding Box Approximation）**：为了映射到规则密集数组（避免稀疏哈希寻址），编译器通常选取超矩形包络 $\widehat{F}^{(t)} = [\mathrm{blo}^{(t)}, \mathrm{blo}^{(t)} + \mathrm{bext}^{(t)}) \supseteq F^{(t)}$。
+   - **包络膨胀率（Box Dilation）**：$\eta_{\mathrm{box}} = \dfrac{\lvert \widehat{F}^{(t)} \rvert}{\lvert F^{(t)} \rvert} \ge 1$（例如带空洞步幅访问或对角访问时 $\eta_{\mathrm{box}} > 1$）。
 3. **重算膨胀率（Overlap / Redundancy Factor）**：
-   $$\eta_{\text{recomp}} = \frac{\sum_{t=1}^K |\pi_P^{-1}(\widehat{F}^{(t)})|}{|I_P|}$$
-   - 当 $r_C$ 在分块边界互不相交且无跨 CTA 复制时，$\eta_{\text{recomp}} = 1$（零重算）；
-   - 当存在滑窗 Halo（如 $3\times 3$ 卷积）、广播轴未外提、或跨并行 Grid 重复拉取时，$\eta_{\text{recomp}} > 1$。
+
+   $$
+   \eta_{\mathrm{recomp}} = \frac{\sum_{t=1}^K \bigl\lvert \pi_P^{-1}(\widehat{F}^{(t)}) \bigr\rvert}{\lvert I_P \rvert}
+   $$
+
+   - 当 $r_C$ 在分块边界互不相交且无跨 CTA 复制时，$\eta_{\mathrm{recomp}} = 1$（零重算）；
+   - 当存在滑窗 Halo（如 $3 \times 3$ 卷积）、广播轴未外提、或跨并行 Grid 重复拉取时，$\eta_{\mathrm{recomp}} > 1$。
 
 #### 2. Push 模式（Producer-Driven Push / Sink，供给推动）
-对偶地，给定生产者 $P$ 的输出分块序列 $\{\Delta D_T^{(s)}\}_{s=1}^S$（要求每个 $\Delta D_T^{(s)}$ 对应的纤维 $\pi_P^{-1}(\Delta D_T^{(s)})$ 已经在步 $s$ 完整闭合）：
+对偶地，给定生产者 $P$ 的输出分块序列 $\lbrace \Delta D_T^{(s)} \rbrace_{s=1}^S$（要求每个 $\Delta D_T^{(s)}$ 对应的纤维 $\pi_P^{-1}(\Delta D_T^{(s)})$ 已经在步 $s$ 完整闭合）：
 - 消费者能立即消费该块的迭代子集为**逆像核（Preimage Kernel）**：
-  $$K_C^{(s)} = \{i_C \in I_C \mid r_C(i_C) \subseteq \Delta D_T^{(s)}\}$$
-- **Push 成立的严苛几何条件**：必须有 $\bigcup_{s=1}^S K_C^{(s)} = I_C$！这意味着**消费者绝不能在单次迭代 $i_C$ 中同时跨界读取两个不同生产块 $\Delta D_T^{(s_1)}$ 与 $\Delta D_T^{(s_2)}$ 的元素**（例如 $3\times 3$ 卷积就无法对无重叠的生产块做纯无状态 Push，除非附带跨步 Line Buffer 状态留存）。这解释了为什么纯 Push（如 `MimIR` 的 `levels_sink`）只适用于逐点、整除降采样（Scale/Pooling）或沿同轴对齐的次级归约。
+
+  $$
+  K_C^{(s)} = \lbrace i_C \in I_C \mid r_C(i_C) \subseteq \Delta D_T^{(s)} \rbrace
+  $$
+
+- **Push 成立的严苛几何条件**：必须有 $\bigcup_{s=1}^S K_C^{(s)} = I_C$！这意味着**消费者绝不能在单次迭代 $i_C$ 中同时跨界读取两个不同生产块 $\Delta D_T^{(s_1)}$ 与 $\Delta D_T^{(s_2)}$ 的元素**（例如 $3 \times 3$ 卷积就无法对无重叠的生产块做纯无状态 Push，除非附带跨步 Line Buffer 状态留存）。这解释了为什么纯 Push（如 `MimIR` 的 `levels_sink`）只适用于逐点、整除降采样（Scale/Pooling）或沿同轴对齐的次级归约。
 
 ---
 
 ### 1.4 支柱三：存储商空间与生命周期干涉图（Interference Graph）
 
-设融合区域内包含组内中间张量集合 $\{T_1, \dots, T_m\}$。在选定的调度全序/偏序下，每个中间张量的Tile 实例 $v$ 具有产生时刻 $t_{\text{def}}(v)$（填充开始）与消亡时刻 $t_{\text{kill}}(v)$（最后一个消费者读完并同步）。
-- 两个实例 $u, v$ 在时间区间 $[t_{\text{def}}, t_{\text{kill}}]$ 相交时，在**存储干涉图（Storage Interference Graph）**上连边。
+设融合区域内包含组内中间张量集合 $\lbrace T_1, \dots, T_m \rbrace$。在选定的调度全序/偏序下，每个中间张量的 Tile 实例 $v$ 具有产生时刻 $t_{\mathrm{def}}(v)$（填充开始）与消亡时刻 $t_{\mathrm{kill}}(v)$（最后一个消费者读完并同步）。
+- 两个实例 $u, v$ 在时间区间 $[t_{\mathrm{def}}, t_{\mathrm{kill}}]$ 相交时，在**存储干涉图（Storage Interference Graph）**上连边。
 - 物理内存分配等价于带权区间图着色（Weighted Interval Graph Coloring），且必须额外满足所在硬件存储层的**对齐、Swizzle 相位与双缓冲深度约束**。
 
 ---

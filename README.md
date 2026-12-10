@@ -12,8 +12,8 @@
 | :--- | :--- |
 | **`README.md`（本文）** | **总纲与核心结论**：六大核心问题的第一性原理浓缩回答与全景架构图 |
 | **[`01-math-and-research-survey.md`](./01-math-and-research-survey.md)** | **数学本质与流派调研**：范畴论 Hylomorphism 与余代数状态提升、纤维拉回（Fiber Pullback）、存储商空间、数值契约退化，以及八大融合研究流派得失对比 |
-| **[`02-mimir-am-empirical-audit.md`](./02-mimir-am-empirical-audit.md)** | **MimIR AM 实证审计**：精确到源码行号的 4 套融合机制剖析、`Chain/ScopeSpace` 局限、`29_SwinMLP` **-41%** 退化根因、GPU Prologue **+60% vs -22%** 权衡、`C1–C7` / `P1–P7` 漏洞与 PE 边界 |
-| **[`03-unified-resource-model-and-next-gen-ir.md`](./03-unified-resource-model-and-next-gen-ir.md)** | **统一模型与下一代架构**：含 Consumer 剩余资源的 CPU/GPU 统一模型 $\mathcal{M}=(\mathcal{H},\mathcal{S},\mathcal{L},\mathcal{A}(u,\omega))$、三层窄腰解耦契约、以及取代单根 `SchedTree` 的 **Scoped Region DAG** 蓝图 |
+| **[`02-mimir-am-empirical-audit.md`](./02-mimir-am-empirical-audit.md)** | **MimIR AM 实证审计**：精确到源码行号的 4 套融合机制剖析、`Chain/ScopeSpace` 局限、`29_SwinMLP` $-41\%$ 退化根因、GPU Prologue $+60\%$ vs $-22\%$ 权衡、`C1–C7` / `P1–P7` 漏洞与 PE 边界 |
+| **[`03-unified-resource-model-and-next-gen-ir.md`](./03-unified-resource-model-and-next-gen-ir.md)** | **统一模型与下一代架构**：含 Consumer 剩余资源的 CPU/GPU 统一模型 $\mathcal{M} = (\mathcal{H}, \mathcal{S}, \mathcal{L}, \mathcal{A}(u, \omega))$、三层窄腰解耦契约、以及取代单根 `SchedTree` 的 **Scoped Region DAG** 蓝图 |
 
 ---
 
@@ -27,7 +27,7 @@
 > 它打破“全量张量物化 + 全局同步屏障”的默认边界，将跨算子的 **Def-Use 因果链**从远端无限存储折叠进**近端有界状态空间（Register / L1D / Shared Memory）**，用**时间上的细粒度交错或流水执行（Temporal Interleaving / Pipelining）**换取**空间上的中间状态收缩（Spatial Elision）**与算术强度（Arithmetic Intensity）的跃迁。
 
 在工程与文献中，“Fusion”之所以经常引发概念混淆，是因为它实际上是**四个正交物理动作的组合**：
-1. **存储物化消除（Storage Elision / `store_at`）**：全量缓冲 $O(N) \to$ 滚动 Tile 窗口 $O(B) \to$ 标量/向量寄存器 $O(1)$。
+1. **存储物化消除（Storage Elision / `store_at`）**：全量缓冲 $O(N)$ $\to$ 滚动 Tile 窗口 $O(B)$ $\to$ 标量/向量寄存器 $O(1)$。
 2. **控制与同步合并（Control & Sync Coalescing / `compute_at`）**：消除 Kernel Launch、循环头开销、重复索引寻址与块级 Barrier。
 3. **重算与通信折中（Recomputation vs. Sharing）**：面对重叠读取窗口或多并行单元（如不同 GPU CTA）时，故意重复执行部分前驱计算以消除跨单元通信与全局落盘。
 4. **多趟归约代数折叠（Algebraic Pass Coalescing）**：改造归约状态表示，消除原本必须等整个维度扫完才能继续下一步的全局数据屏障（如 Online Softmax）。
@@ -40,17 +40,21 @@
 
 1. **范畴与代数层：Hylomorphism 消去与余代数状态提升（Coalgebraic State Lifting）**
    - 单个张量算子是输入索引上的展开（Anamorphism）与归约轴上的幺半群折叠（Catamorphism）。算子串联 $C \circ P$ 若满足逐点或半环同态分配律，即可通过 **Deforestation（去森林化）** 消去中间张量构造，退化为单趟流式 Hylomorphism（涵盖 Pointwise 与 GEMM Epilogue）。
-   - **代数屏障定理**：当 $C$ 依赖 $P$ 的非线性全局归约函数（如 $\text{Softmax}(QK^T)V$ 中的归一化分母，或 LayerNorm 的均值方差）时，**纯几何循环切块在数学上不可能实现单趟跨归约轴融合**。唯一出路是 **Tupling / 余代数状态提升**：寻找增广状态空间 $\Sigma$ 及结合律合并算子 $\otimes: \Sigma \times \Sigma \to \Sigma$（如 Online Softmax 的 $(m, l, \mathbf{o})$ 三元组），把两趟扫描提升为乘积状态上的单个幺半群同态。
+   - **代数屏障定理**：当 $C$ 依赖 $P$ 的非线性全局归约函数（如 $\operatorname{Softmax}(Q K^\top) V$ 中的归一化分母，或 LayerNorm 的均值方差）时，**纯几何循环切块在数学上不可能实现单趟跨归约轴融合**。唯一出路是 **Tupling / 余代数状态提升**：寻找增广状态空间 $\Sigma$ 及结合律合并算子 $\boxplus: \Sigma \times \Sigma \to \Sigma$（如 Online Softmax 的 $(m, l, \mathbf{o})$ 三元组），把两趟扫描提升为乘积状态上的单个幺半群同态。
    - **数值契约推论**：状态提升在实数域 $\mathbb{R}$ 是严格同构，但在 IEEE-754 浮点域 $\mathbb{F}$ 改变了加法/乘法的舍入树与重标定因子——**跨越归约屏障的强融合必然伴随数值契约从 `Bitwise-Exact` 向 `Reassociative` 的显式放宽**。
 
 2. **几何与序理论层：纤维拉回覆盖（Fiber Pullback Cover）与因果单调性**
    - 设生产者通过归约投影 $\pi_P: I_P \twoheadrightarrow D_T$ 产出张量域 $D_T$，消费者通过读关系 $r_C: I_C \to \mathcal{P}(D_T)$ 消费 $D_T$。
-   - 当消费者迭代域被切分为块序列 $\{B_C^{(t)}\}$ 时，不改代数结构的前提下，步 $t$ 所需的生产者最小完备迭代集是**纤维拉回（Fiber Pullback）**：
-     $$I_P^{(t)} = \pi_P^{-1}\!\big(r_C(B_C^{(t)})\big)$$
+   - 当消费者迭代域被切分为块序列 $\lbrace B_C^{(t)} \rbrace$ 时，不改代数结构的前提下，步 $t$ 所需的生产者最小完备迭代集是**纤维拉回（Fiber Pullback）**：
+
+     $$
+     I_P^{(t)} = \pi_P^{-1}\bigl(r_C(B_C^{(t)})\bigr)
+     $$
+
    - Pull 融合（如 Halide `compute_at`、`MimIR` 的 `Stage + aff_box`）正向求超矩形包络 $\widehat{R}^{(t)} \supseteq r_C(B_C^{(t)})$；Push 融合（如 `MimIR` 的 `levels_sink`）反向求消费者切片 $r_C^{-1}(\Delta D_T^{(t)})$。合法性的充要条件是总调度偏序保持所有跨算子纤维的因果偏序。
 
 3. **存储拓扑层：生命周期商映射（Storage Quotient Coloring）**
-   - 令时刻 $t$ 的活跃中间元素集为 $L(t) \subseteq D_T$，物理缓冲分配即时间参数化的单射商映射 $\sigma_t: L(t) \hookrightarrow \{0, \dots, M-1\}$（盒原点平移 `y - blo`、环形模缓冲 `turn % depth`），满足同拍无别名冲突且 $\sup_t |L(t)| \le M_{\text{budget}}$。
+   - 令时刻 $t$ 的活跃中间元素集为 $L(t) \subseteq D_T$，物理缓冲分配即时间参数化的单射商映射 $\sigma_t: L(t) \hookrightarrow \lbrace 0, \dots, M - 1 \rbrace$（盒原点平移 $y - \mathrm{blo}$、环形模缓冲 $\mathrm{turn} \bmod \mathrm{depth}$），满足同拍无别名冲突且 $\sup_t \lvert L(t) \rvert \le M_{\mathrm{budget}}$。
 
 ---
 
@@ -59,10 +63,10 @@
 Fusion 之所以历经三十年仍极难做好，不是因为某个子问题是 NP-hard，而是**五个非正交维度的强耦合与非凸悬崖**（实证案例详见 [`02-mimir-am-empirical-audit.md`](./02-mimir-am-empirical-audit.md)）：
 
 1. **图拓扑（DAG）与控制树（Tree）的结构阻抗**：真实模型充满菱形与多分支（Softmax、LayerNorm、SwiGLU、残差流），而嵌套循环或单根调度树（如 `MimIR` 的 `SchedTree`）是树状的。强压入树必然在“指数克隆重算”、“退回 DRAM”、“引入脆弱跨分支补丁（如 `Stage` / `Env` / `drain` 分裂）”之间顾此失彼。
-2. **几何非双射导致的重算与网格冗余放大**：滑窗 Halo 重叠导致盒膨胀；更致命的是并行切分放大——GPU GEMM 按 $(M/B_M)\times(N/B_N)$ 切 Grid 时，把 $A$ 的前驱融进 CTA Prologue 会使 $A$ 被跨 CTA **重算 $N/B_N$ 次**（`MimIR` 在 H200 上实测：大 $M$ 小 $N$ 赚 **+60%**，小 $M$ 大 $N$ 倒亏 **-22%**）。
+2. **几何非双射导致的重算与网格冗余放大**：滑窗 Halo 重叠导致盒膨胀；更致命的是并行切分放大——GPU GEMM 按 $(M / B_M) \times (N / B_N)$ 切 Grid 时，把 $A$ 的前驱融进 CTA Prologue 会使 $A$ 被跨 CTA **重复计算** $N / B_N$ 次（`MimIR` 在 H200 上实测：大 $M$ 小 $N$ 收益 $+60\%$，小 $M$ 大 $N$ 倒亏 $-22\%$）。
 3. **硬件有界资源的阶跃断崖与共存干涉（Co-Live Cliffs）**：代价函数极度非凸。
-   - CPU 上：`MimIR O2` 在 `29_SwinMLP` 中开启 `Prod#Env` 兄弟共享省去一次全局缓冲，却因把多消费者拉入同一内层树并触发 `stage_after` 耦合（迫使内层重复 Stage 与放大驻留盒），导致性能**暴跌 41%**（1510 ms $\to$ 2138 ms）。
-   - GPU 上：寄存器超 2 个就会触发 **Occupancy 悬崖**（A100 上 256 线程 CTA 从 128 regs 涨到 130 regs，驻留直接从 2 CTAs/SM 腰斩到 1 CTA/SM，损失 20%+ 吞吐）。
+   - CPU 上：`MimIR O2` 在 `29_SwinMLP` 中开启 `Prod#Env` 兄弟共享省去一次全局缓冲，却因把多消费者拉入同一内层树并触发 `stage_after` 耦合（迫使内层重复 Stage 与放大驻留盒），导致性能**暴跌 41%**（$1510\text{ ms} \to 2138\text{ ms}$）。
+   - GPU 上：寄存器多用 2 个就会触发 **Occupancy 悬崖**（A100 上 256 线程 CTA 从 $128\text{ regs}$ 涨到 $130\text{ regs}$，驻留直接从 $2\text{ CTAs/SM}$ 腰斩到 $1\text{ CTA/SM}$，损失 $20\%$ 以上吞吐）。
 4. **集体引擎与分布式数据布局（TV-Layout）的刚性失配**：现代 Tensor Core（`mma.m16n8k16`、`wgmma.m64nNk16`）对线程持有的寄存器分片坐标和 Shared Swizzle 有严格契约。若前驱输出布局与后继输入布局不同构，寄存器直连立刻失效，必须插入跨线程 `shfl` 或 Shared Memory + Barrier 重排。
 5. **异步硬件协议与编译期绑定时间脆弱性**：Hopper TMA + `mbarrier` 奇偶相位 + Warp Specialization 混合了多地址代理与异步生命周期；融合代码一旦破坏静态常量折叠导致寄存器数组退化到栈（`STACK > 0`），性能瞬间归零。
 
@@ -74,21 +78,30 @@ Fusion 之所以历经三十年仍极难做好，不是因为某个子问题是 
 
 从第一性原理出发，CPU 与 GPU 完全统一于四元组抽象机 $\mathcal{M} = (\mathcal{H}, \mathcal{S}, \mathcal{L}, \mathcal{A}(u, \omega))$（完整数学形式化见 [`03-unified-resource-model-and-next-gen-ir.md`](./03-unified-resource-model-and-next-gen-ir.md)）：
 
-1. **嵌套收敛执行链 $\mathcal{H}$**：
-   - CPU：`Socket -> Core(Thread) -> SuperscalarSlot -> SIMD/AMX Lane`（核内天然时间收敛，$\tau_{\text{sync}}=0$）。
-   - GPU：`Grid -> Cluster -> CTA -> Warpgroup/Role -> Warp -> Lane`（跨层级需显式屏障）。
-2. **四级同构存储抽象 $\mathcal{S}$**（统一携带可见域、可写域、配额上限、带宽、分布式布局 $\mathcal{L}_m$，以及**溢出语义 `SoftEvict | HardSpill`**）：
+1. **嵌套收敛执行链** $\mathcal{H}$：
+   - CPU：$\mathrm{Socket} \succ \mathrm{Core(Thread)} \succ \mathrm{SuperscalarSlot} \succ \mathrm{SIMD/AMX\ Lane}$（核内天然时间收敛，$\tau_{\mathrm{sync}} = 0$）。
+   - GPU：$\mathrm{Grid} \succ \mathrm{Cluster} \succ \mathrm{CTA} \succ \mathrm{Warpgroup/Role} \succ \mathrm{Warp} \succ \mathrm{Lane}$（跨层级需显式屏障）。
+2. **四级同构存储抽象** $\mathcal{S}$（统一携带可见域、可写域、配额上限、带宽、分布式布局 $\mathcal{L}_m$，以及**溢出语义** `SoftEvict | HardSpill`）：
    - `Global`：CPU DRAM $\leftrightarrow$ GPU HBM；
    - `MidCache`：CPU L2/L3 $\leftrightarrow$ GPU L2（均为 `SoftEvict`，承载 Tile Swizzle / 软融合）；
-   - `LocalTile (Shared)`：CPU L1D 工作集（`SoftEvict`，超限降级至 L2 带宽） $\leftrightarrow$ GPU Shared Memory（`HardSpill`/限缩并发度 $\omega$）；
+   - `LocalTile (Shared)`：CPU L1D 工作集（`SoftEvict`，超限降级至 L2 带宽） $\leftrightarrow$ GPU Shared Memory（`HardSpill`，限缩并发度 $\omega$）；
    - `Register`：CPU ZMM/GPR/TMM（`HardSpill` 至栈） $\leftrightarrow$ GPU Register File / TMEM（`HardSpill` 至 Local Mem 或限缩 $\omega$）。
-3. **Consumer 挂载点 $u$ 的“当前可用剩余资源包络” $\mathcal{A}(u, \omega)$**：
-   设目标并发驻留度为 $\omega$（GPU 为每 SM 驻留 CTA/WG 数；CPU 通常 $\omega=1$），单执行单元分得的硬件总配额为 $\mathbf{Q}(\omega) = (R_{\text{cap}}(\omega), S_{\text{cap}}(\omega), B_{\text{bar}}(\omega))$。记 Consumer 自身生命周期**横跨挂载点 $u$ 正在存活（Co-live）的状态占用**为 $\mathbf{U}_{\text{live}}(u)$：
-   - 例如在 GEMM / Attention 的 $K$-loop 内部，`acc` 累加器、常驻块（如 $Q$）、流水预取寄存器与多级 Shared Ring 全程存活，剩余可用预算 $\mathbf{Q}(\omega) - \mathbf{U}_{\text{live}}(u_{\text{in-K}})$ 极窄；
-   - 一旦跨出 $K$-loop 到达 **Epilogue 挂载点 $u_{\text{epi}}$**，$A/B$ 的 Shared Ring 与预取寄存器全部死亡释放，可用 Shared 容量几乎恢复至整个 $S_{\text{cap}}(\omega)$！
+3. **Consumer 挂载点的“当前可用剩余资源包络”** $\mathcal{A}(u, \omega)$：
+   设目标并发驻留度为 $\omega$（GPU 为每 SM 驻留 CTA/WG 数；CPU 通常 $\omega = 1$），单执行单元分得的硬件总配额为 $\mathbf{Q}(\omega) = \bigl(R_{\mathrm{cap}}(\omega), S_{\mathrm{cap}}(\omega), B_{\mathrm{bar}}(\omega)\bigr)$。记 Consumer 自身生命周期**横跨挂载点 $u$ 正在存活（Co-live）的状态占用**为 $\mathbf{U}_{\mathrm{live}}(u)$：
+   - 例如在 GEMM / Attention 的 $K$-loop 内部，`acc` 累加器、常驻块（如 $Q$）、流水预取寄存器与多级 Shared Ring 全程存活，剩余可用预算 $\mathbf{Q}(\omega) - \mathbf{U}_{\mathrm{live}}(u_{\mathrm{in\text{-}K}})$ 极窄；
+   - 一旦跨出 $K$-loop 到达 **Epilogue 挂载点** $u_{\mathrm{epi}}$，$A/B$ 的 Shared Ring 与预取寄存器全部死亡释放，可用 Shared 容量几乎恢复至整个 $S_{\mathrm{cap}}(\omega)$！
    于是统一资源守恒定律精确涵盖两种融合模式：
-   - **同线程时间复用（CPU & GPU `Coop`）**：$\Delta \mathbf{U}_{\text{persist}}(T_P) + \mathbf{U}_{\text{peak}}(T_P) \le \mathbf{Q}(\omega) - \mathbf{U}_{\text{live}}(u)$；
-   - **跨角色空间复用（GPU Warp Specialization `setmaxnreg`）**：不同角色寄存器独立不叠加，在 SM 总池上加权守恒 $\sum_{r} N_{\text{threads}}(r) R_{\text{peak}}(r) \le R_{\text{SM}}/\omega$。
+   - **同线程时间复用（CPU & GPU `Coop`）**：
+
+     $$
+     \Delta \mathbf{U}_{\mathrm{persist}}(T_P) + \mathbf{U}_{\mathrm{peak}}(T_P) \le \mathbf{Q}(\omega) - \mathbf{U}_{\mathrm{live}}(u)
+     $$
+
+   - **跨角色空间复用（GPU Warp Specialization `setmaxnreg`）**：不同角色寄存器独立不叠加，在 SM 总池上加权守恒：
+
+     $$
+     \sum_{r} N_{\mathrm{threads}}(r) \cdot R_{\mathrm{peak}}(r) \le \frac{R_{\mathrm{SM}}}{\omega}
+     $$
 
 ---
 
@@ -98,7 +111,7 @@ Fusion 之所以历经三十年仍极难做好，不是因为某个子问题是 
 - **但“决策层”与“机制层的几何/剩余资源状态转移函数”：绝不能黑盒隔离！** 不看 $\mathcal{A}(u, \omega)$ 和重算放大倍数的盲目贪心融合，在 CPU 和 GPU 上都会造成严重负优化。
 - **正确架构是“窄腰状态转移契约（Narrow-Waist Contract）”**：
   1. **底层机制层**：提供无启发式的正交原语（`PullStage`、`ShareRegion`、`PushSink`、`LiftMonoid`、`AsyncPipe`）与确定性代码生成；
-  2. **中间窄腰层**：提供静态合法性判定 `Valid(Plan)` + **毫秒级解析状态转移函数** $\Gamma_{\text{out}} = \text{Transfer}(\mathcal{A}(u, \omega), \text{Action})$（精确返回 $\Delta\text{Regs}, \Delta\text{SMEM/L1}, \text{Redundancy}, \text{LayoutMatch}$）；
+  2. **中间窄腰层**：提供静态合法性判定 `Valid(Plan)` + **毫秒级解析状态转移函数** $\Gamma_{\mathrm{out}} = \operatorname{Transfer}\bigl(\mathcal{A}(u, \omega), \mathrm{Action}\bigr)$，精确返回 $(\Delta R, \Delta S, \eta_{\mathrm{recomp}}, \mathrm{LayoutMatch})$；
   3. **顶层决策层**：基于窄腰返回的资源账本做受约束全局优化（解析 Roofline+Occupancy、Welder 式子图枚举或 ILP）。
 
 ---

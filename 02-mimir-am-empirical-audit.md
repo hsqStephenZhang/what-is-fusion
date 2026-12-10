@@ -26,8 +26,8 @@
 | :--- | :--- | :--- | :--- |
 | **1. 拉取式盒物化**<br>(`Stage` + `Prod#By` + `aff_box`) | `tensor.mim:2130, 3098, 3204` | **Pull**：消费者在 `Stage slot` 处通过 `aff_box` 反算子盒 `(blo, bext, bcap)`，调用生产者填入局部缓冲 | 单消费者（或允许完全重算的多消费者）前驱；遇到多消费者重算昂贵时只能放弃 |
 | **2. 词法兄弟盒共享**<br>(`Prod#Env j` + `LevelsStaged`) | `tensor.mim:2835, 3118, 3180`<br>`lower_to_mem.cpp:884` | **Lexical Sibling**：外层兄弟 `Stage` 将算好的盒写入 `State#env`；同消费者树内的内层兄弟通过 `levels_env_view` 减去原点原地读取 | 仅限**被同一个直接父消费者同时读取**且满足单位投影对齐的菱形（如 Softmax 的 `max` 与 `sum`） |
-| **3. 尾声与完成块顺推**<br>(`epi` + `drain` / `levels_sink`) | `tensor.mim:3195, 3238`<br>`lower_to_mem.cpp:970` | **Push**：主缩并在最后一个归约块闭合时，趁输出块尚热，先跑逐点 `epi`，再通过 `levels_sink` 推给下游次级消费者 | 下游只能沿对齐坐标（`scale·i + offset`）单块独立消费，不能跨块滑窗，也不支持复杂级联 |
-| **4. 专用寄存器在线扫描**<br>(`aam_run`: `exec_feed/scan/leaf_reg`) | `gpu.mim:2972-3012`<br>`Attention.lean` | **Hardcoded Stateful**：在 `aam_run` 的 `State` 中硬编码 `held / mid / stat / sums` 寄存器槽跑 FlashAttention | 专属于 `Q K^T -> OnlineSoftmax -> P V` 固定骨架，无法泛化到任意新状态组合子 |
+| **3. 尾声与完成块顺推**<br>(`epi` + `drain` / `levels_sink`) | `tensor.mim:3195, 3238`<br>`lower_to_mem.cpp:970` | **Push**：主缩并在最后一个归约块闭合时，趁输出块尚热，先跑逐点 `epi`，再通过 `levels_sink` 推给下游次级消费者 | 下游只能沿对齐坐标（$\mathrm{scale} \cdot i + \mathrm{offset}$）单块独立消费，不能跨块滑窗，也不支持复杂级联 |
+| **4. 专用寄存器在线扫描**<br>(`aam_run`: `exec_feed/scan/leaf_reg`) | `gpu.mim:2972-3012`<br>`Attention.lean` | **Hardcoded Stateful**：在 `aam_run` 的 `State` 中硬编码 `held / mid / stat / sums` 寄存器槽跑 FlashAttention | 专属于 $Q K^\top \to \operatorname{OnlineSoftmax} \to P V$ 固定骨架，无法泛化到任意新状态组合子 |
 
 **第一性原理诊断**：这四套机制之所以并存且互不通约，根本原因是**把控制流宿主选成了“单算子的迭代树”，而不是“多算子共驻的局部作用域区域（Scoped Region）”**。一旦融合深度 $\ge 3$（如 `lean-tam-r5-tree` 测试的 `65_Conv2d_AvgPool_Sigmoid_Sum`），缓冲别名与指数级重算便立刻暴露。
 
@@ -35,9 +35,9 @@
 
 ## 3. 关键实证反例深度复盘：为什么省了内存反而变慢？
 
-### 反例 A：CPU `29_SwinMLP` 开启 `Prod#Env` 兄弟共享后**退化 41%**（1510 ms $\to$ 2138 ms）
+### 反例 A：CPU `29_SwinMLP` 开启 `Prod#Env` 兄弟共享后退化 41%（$1510\text{ ms} \to 2138\text{ ms}$）
 
-在 `handoff/2026-12-09/fusion-o2` 的基准测试中，`O2` 引入 `Prod#Env` 后 `61_LayerNorm` 等单核微基准如期省去了冗余计算，但在端到端 `29_SwinMLP` 上却慢了 **41%**（关闭 `pe-sibling=0` 立即恢复 1510 ms）。对照 `lower_to_mem.cpp` 与 `tensor.mim` 源码可精确锁定双重根因：
+在 `handoff/2026-12-09/fusion-o2` 的基准测试中，`O2` 引入 `Prod#Env` 后 `61_LayerNorm` 等单核微基准如期省去了冗余计算，但在端到端 `29_SwinMLP` 上却慢了 $41\%$（关闭 `pe-sibling=0` 立即恢复 $1510\text{ ms}$）。对照 `lower_to_mem.cpp` 与 `tensor.mim` 源码可精确锁定双重根因：
 
 1. **`LowerToMem::shares` 的引用计数抵扣触发了“跨外层循环的伪划算内联”**（`lower_to_mem.cpp:546-556`）：
    - 在没有 `pe-sibling` 时，前驱（如行级 `mean`）的 `uses == 2`，`fuse_shared` 判定不应重复计算归约，于是将其在消费者外**一次性物化为紧凑一维/二维缓冲**，后续读取命中连续缓存流。
@@ -53,11 +53,11 @@
 
 ---
 
-### 反例 B：GPU Prologue 融合的 **+60% vs -22%** 两极分化（`pe-tuning.zh-CN.md` 规律 G8）
+### 反例 B：GPU Prologue 融合的 $+60\%$ vs $-22\%$ 两极分化（`pe-tuning.zh-CN.md` 规律 G8）
 
 将矩阵 $A \in \mathbb{R}^{M \times K}$ 的逐点/轻量前驱融合进 GPU GEMM CTA 的 $K$-loop Prologue 时：
-- 因为 GPU Grid 按 $(M/B_M) \times (N/B_N)$ 展开，同一行块 $B_M$ 被 $G_N = \lceil N / B_N \rceil$ 个不同 CTA 独立加载计算，**前驱 FLOPs 与非合并访存被硬生生放大了 $G_N$ 倍**，且每个 $K$-step 增加了同步与寄存器活跃期。
-- H200 实测数据：当 $M$ 大、$N$ 小时（$G_N$ 小，省去大张量 HBM 落盘占主导）加速 **+60%**；当 $M$ 小、$N$ 大时（$G_N$ 极大，冗余重算与同步占主导）直接**慢了 22%**。
+- 因为 GPU Grid 按 $(M / B_M) \times (N / B_N)$ 展开，同一行块 $B_M$ 被 $G_N = \lceil N / B_N \rceil$ 个不同 CTA 独立加载计算，**前驱 FLOPs 与非合并访存被硬生生放大了** $G_N$ **倍**，且每个 $K$-step 增加了同步与寄存器活跃期。
+- H200 实测数据：当 $M$ 大、$N$ 小时（$G_N$ 小，省去大张量 HBM 落盘占主导）加速 $+60\%$；当 $M$ 小、$N$ 大时（$G_N$ 极大，冗余重算与同步占主导）直接慢了 $22\%$。
 
 ---
 
@@ -66,11 +66,11 @@
 结合 `briefs/cpu-checker-gaps.txt` 与 `briefs/gpu-planner-device-constants.txt`，当前 AM 的硬件与合法性模型存在 **三大结构性缺口**：
 
 ### 缺口 1：容量与寄存器压力在检查器中形同虚设
-- **CPU 侧（`C2`）**：`space_cpu`（`tensor.mim:2596`）定义为 `(0, 0, levels_unbounded)`，`sched_check` 中的 `r-budget` 恒为真！CPU 的 L1D（32/48 KB）、L2 容量以及 AVX-512 的 32 个 ZMM 向量寄存器上限在抽象机层完全不可见，只能散落在 `cpu_tree` 的启发式经验常数里。
+- **CPU 侧（`C2`）**：`space_cpu`（`tensor.mim:2596`）定义为 `(0, 0, levels_unbounded)`，`sched_check` 中的 `r-budget` 恒为真！CPU 的 L1D（$32\text{--}48\text{ KB}$）、L2 容量以及 AVX-512 的 $32$ 个 ZMM 向量寄存器上限在抽象机层完全不可见，只能散落在 `cpu_tree` 的启发式经验常数里。
 - **GPU 侧（`P2, P4, P5`）**：
   - `chain_space` 对 `Space#Regs` 的预算设为“不计数”；
-  - `gpu_plan` 硬编码了 `smem_max = 163840`、`256` 线程上限等拍脑袋常数，与 `gpu.mim:1143` 的 `device()` 脱节；
-  - **Occupancy 断崖盲区**：在 `handoff/2026-12-09/gemm-a100` 实测中，A100 内核因寄存器从 128 涨到 162，活跃驻留从 2 CTAs/SM 跌至 1 CTA/SM，直接卡在 ~75% cuBLAS 吞吐。而规划器完全没有计算 **Consumer 累加器 + 流水预取 + 融合算子** 的总寄存器需求对 $\text{CTAs/SM}$ 的阶跃影响！
+  - `gpu_plan` 硬编码了 `smem_max = 163840`、$256$ 线程上限等拍脑袋常数，与 `gpu.mim:1143` 的 `device()` 脱节；
+  - **Occupancy 断崖盲区**：在 `handoff/2026-12-09/gemm-a100` 实测中，A100 内核因每线程寄存器从 $128$ 涨到 $162$，活跃驻留从 $2\text{ CTAs/SM}$ 跌至 $1\text{ CTA/SM}$，直接卡在约 $75\%$ cuBLAS 吞吐。而规划器完全没有计算 **Consumer 累加器 + 流水预取 + 融合算子** 的总寄存器需求对 $\mathrm{CTAs/SM}$ 的阶跃影响！
 
 ### 缺口 2：Consumer 内部共存状态（Co-Live State）未被抽象化
 翻开 `gpu.mim` 的两个解释器，可以清楚看到 Consumer 内部极其拥挤的真实活跃状态：
